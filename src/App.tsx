@@ -39,7 +39,7 @@ function App() {
               <Route path="/edit/:id" element={<EditPage />} />
               <Route
                 path="/shared/:shareId"
-                element={<SharedPage database={database} />}
+                element={<SharedPage />}
               />
             </Routes>
           </Suspense>
