@@ -14,13 +14,13 @@ interface SceneData {
 interface CardListProps {
   values: SceneData[];
   handleDelete: (id: string) => void;
-  handleEdit: (id: string, userName: string, scenes: string[]) => void;
+  handleEdit: (id: string) => void;
 }
 
 const CardList: React.FC<CardListProps> = ({ values, handleDelete, handleEdit }) => {
   const { theme } = useContext(ThemeContext);
 
-  const formatTimestamp = (timestamp: any) => {
+  const formatTimestamp = (timestamp: { seconds: number; nanoseconds: number } | undefined) => {
     if (!timestamp) return "Unknown Date";
     const { seconds, nanoseconds } = timestamp;
     const date = new Date(seconds * 1000 + nanoseconds / 1000000);
@@ -45,7 +45,7 @@ const CardList: React.FC<CardListProps> = ({ values, handleDelete, handleEdit })
           >
             <div className="card-content">
               <button
-                onClick={() => handleEdit(item?.id, item?.userName1, item?.scenes1)}
+                onClick={() => handleEdit(item?.id)}
                 className="card-image-button"
               >
                 <div className="image-wrapper">

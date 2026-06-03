@@ -9,8 +9,7 @@ import {
   serverTimestamp,
 } from "firebase/firestore";
 import CardList from "../CardList";
-import { useNavigate, useLocation } from "react-router-dom";
-import EditPage from "../EhsaanDrawSketch";
+import { useNavigate } from "react-router-dom";
 import { useGithub } from "../../githubContext";
 import toast from "react-hot-toast";
 import { SquarePlus, Search } from "lucide-react";
@@ -20,17 +19,25 @@ import '../../App.css'
 import { useRef } from "react";
 import { LogOut } from 'lucide-react';
 
+interface SceneData {
+  id: string;
+  userName1: string;
+  scenes1: string[];
+  files1?: string;
+  shareId?: string;
+  createdAt?: { seconds: number; nanoseconds: number };
+}
+
 const SketchGallery: React.FC = () => {
 
   const [isLoading, setIsLoading] = useState<boolean>(false);
   const [isModalOpen, setIsModalOpen] = useState<boolean>(false);
   const [userName, setUserName] = useState<string>("");
-  const [scenes, setScenes] = useState<any[]>([]);
-  const [values, setValues] = useState<any[]>([]);
-  const [filteredValues, setFilteredValues] = useState<any[]>([]);
+  const [values, setValues] = useState<SceneData[]>([]);
+  const [filteredValues, setFilteredValues] = useState<SceneData[]>([]);
   const [searchQuery, setSearchQuery] = useState<string>("");
   const [id, setId] = useState<string>("");
-  const [deleteValue, setDeleteValue] = useState<any>(""); 
+  const [deleteValue, setDeleteValue] = useState<string>("");
   const [error, setError] = useState<boolean>(false);
   const [openSearch, setOpenSearch] = useState<boolean>(false);
   const [isCreating, setIsCreating] = useState<boolean>(false);
@@ -39,7 +46,6 @@ const SketchGallery: React.FC = () => {
   const dropdownRef = useRef(null);
 
   const navigate = useNavigate();
-  const location = useLocation();
   const { githubId, logout, photoUrl, screenName } = useGithub();
 
 
@@ -48,8 +54,8 @@ const SketchGallery: React.FC = () => {
   };
 
   useEffect(() => {
-    const handleClickOutside = (event) => {
-      if (dropdownRef.current && !dropdownRef.current.contains(event.target)) {
+    const handleClickOutside = (event: MouseEvent) => {
+      if (dropdownRef.current && !(dropdownRef.current as HTMLElement).contains(event.target as Node)) {
         setDropdownOpen(false);
       }
     };
@@ -90,8 +96,6 @@ const SketchGallery: React.FC = () => {
     setError(false);
   };
 
-  console.log(photoUrl)
-
   const handleCreateBoard = async () => {
     if (!userName.trim()) {
       setError(true);
@@ -105,7 +109,7 @@ const SketchGallery: React.FC = () => {
 
       const addSketch = {
         userName1: userName,
-        scenes1: [],
+        scenes1: "[]",
         createdAt: serverTimestamp(),
       };
 
@@ -113,7 +117,6 @@ const SketchGallery: React.FC = () => {
       toast.success("Document created successfully");
       setError(false);
       setId(createdSketchId.id);
-      setScenes([]);
       setUserName("");
       handleClose();
       navigate(`/edit/${createdSketchId.id}`);
@@ -131,7 +134,7 @@ const SketchGallery: React.FC = () => {
       const sketchData = collection(database, "users", `${githubId}/scenes`);
       const sketchSnap = await getDocs(sketchData);
       const fetchedValues = sketchSnap.docs.map((doc) => ({
-        ...doc.data(),
+        ...(doc.data() as Omit<SceneData, "id">),
         id: doc.id,
       }));
       setIsLoading(false);
@@ -139,7 +142,7 @@ const SketchGallery: React.FC = () => {
       setFilteredValues(fetchedValues);
     };
     getData();
-  }, [id, deleteValue]);
+  }, [id, deleteValue, githubId]);
 
   const handleSearch = (query: string) => {
     setSearchQuery(query);
@@ -149,17 +152,21 @@ const SketchGallery: React.FC = () => {
     setFilteredValues(filtered);
   };
 
-  const handleDelete = async (id: string) => {
-    const deleteValue = doc(database, "users", `${githubId}/scenes`, id);
-    setDeleteValue(deleteValue);
-    await deleteDoc(deleteValue);
+  const handleDelete = async (docId: string) => {
+    try {
+      // Deleting the Firestore doc triggers the Cloud Function which
+      // handles: share doc deletion + Cloudinary image cleanup automatically.
+      const sceneRef = doc(database, "users", `${githubId}/scenes`, docId);
+      await deleteDoc(sceneRef);
+      setDeleteValue(docId);
+    } catch (error) {
+      console.error("Error deleting document:", error);
+      toast.error("Failed to delete document.");
+    }
   };
 
-  const handleEdit = async (id: string, userName: string, scenes: any[]) => {
-    let scene: any[] = [];
-    
+  const handleEdit = (id: string) => {
     navigate(`/edit/${id}`);
-    setScenes(scene);
     setId(id);
   };
 
@@ -308,8 +315,6 @@ const SketchGallery: React.FC = () => {
     </div>
         </div>
       </header>
-
-      <div>{location.pathname.startsWith("/edit") && <EditPage />}</div>
 
       {isModalOpen && (
         <div

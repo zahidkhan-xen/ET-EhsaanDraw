@@ -7,7 +7,6 @@ import {
 } from "react-router-dom";
 import { useGithub } from "./githubContext";
 import SharedPage from "./components/ShareSketch";
-import { database } from "../firebaseConfig";
 import { ThemeProvider } from "./themeContext";
 
 const MainApplication = React.lazy(() =>

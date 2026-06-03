@@ -1,11 +1,11 @@
 import { useParams } from "react-router-dom";
 import {
-  addDoc,
   collection,
   doc,
   getDocs,
   updateDoc,
   getDoc,
+  setDoc,
 } from "firebase/firestore";
 import React, { useEffect, useState } from "react";
 import toast from "react-hot-toast";
@@ -13,21 +13,27 @@ import EhsaanDrawScreen from "../Navbar";
 import { database } from "../../../firebaseConfig";
 import { useGithub } from "../../githubContext";
 
-interface SceneData {
+interface SceneDoc {
   id: string;
   scenes1: string;
+  files1?: string;
+  shareId?: string;
 }
 
+type SceneElement = Record<string, unknown>;
+
 interface ShareData {
-  id: string;
   userId: string;
-  scenesData: SceneData[];
+  scenesData: unknown;
   sceneId: string;
   editMode: boolean;
+  files1?: string;
 }
 
 const SketchingPad: React.FC = () => {
-  const [updatedScenes, setUpdatedScenes] = useState<SceneData[]>([]);
+  const [updatedScenes, setUpdatedScenes] = useState<SceneElement[]>([]);
+  const [fileUrls, setFileUrls] = useState<Record<string, string>>({});
+  const [existingShareId, setExistingShareId] = useState<string | null>(null);
   const { id } = useParams<{ id: string }>();
   const { githubId } = useGithub();
   const [isSaving, setIsSaving] = useState<boolean>(false);
@@ -48,41 +54,44 @@ const SketchingPad: React.FC = () => {
       setCanEdit(true);
       getData();
     }
+    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [githubId, id]);
 
   const verifyEditPermissions = async (shareId: string) => {
     try {
       const sharedDocRef = doc(database, "share", shareId);
       const sharedDocSnap = await getDoc(sharedDocRef);
-      
+
       if (sharedDocSnap.exists()) {
         const shareData = sharedDocSnap.data() as ShareData;
-        
-        // Check if current user is the owner
+
         if (shareData.userId === githubId) {
           setIsOwner(true);
           setCanEdit(true);
-          // Load the original data for editing
           const appdataRef = collection(database, "users", `${githubId}/scenes`);
           const docSnap = await getDocs(appdataRef);
-          const scenesData: SceneData[] = docSnap.docs.map((doc) => ({
-            ...doc.data(),
-            id: doc.id,
-          })) as SceneData[];
+          const scenesData = docSnap.docs.map((d) => ({
+            ...(d.data() as Omit<SceneDoc, "id">),
+            id: d.id,
+          }));
 
           const filteredScenes = scenesData.find((scene) => scene.id === shareData.sceneId);
           if (filteredScenes) {
-            setUpdatedScenes(JSON.parse(filteredScenes.scenes1));
+            const parsed = typeof filteredScenes.scenes1 === "string" && filteredScenes.scenes1
+              ? JSON.parse(filteredScenes.scenes1)
+              : (Array.isArray(filteredScenes.scenes1) ? filteredScenes.scenes1 : []);
+            setUpdatedScenes(parsed as SceneElement[]);
+            if (filteredScenes.files1) {
+              setFileUrls(JSON.parse(filteredScenes.files1) as Record<string, string>);
+            }
           }
         } else {
-          // For non-owners
           setIsOwner(false);
           setCanEdit(shareData.editMode || false);
-          
-          // Load the shared data
-          const parsedScenesData = parseData(shareData.scenesData);
-          setUpdatedScenes(parsedScenesData as SceneData[]);
-
+          setUpdatedScenes(parseData(shareData.scenesData) as SceneElement[]);
+          if (shareData.files1) {
+            setFileUrls(JSON.parse(shareData.files1) as Record<string, string>);
+          }
         }
       } else {
         toast.error("Shared document not found.");
@@ -97,14 +106,23 @@ const SketchingPad: React.FC = () => {
     try {
       const appdataRef = collection(database, "users", `${githubId}/scenes`);
       const docSnap = await getDocs(appdataRef);
-      const scenesData: SceneData[] = docSnap.docs.map((doc) => ({
-        ...doc.data(),
-        id: doc.id,
-      })) as SceneData[];
+      const scenesData = docSnap.docs.map((d) => ({
+        ...(d.data() as Omit<SceneDoc, "id">),
+        id: d.id,
+      }));
 
       const filteredScenes = scenesData.find((scene) => scene.id === id);
       if (filteredScenes) {
-        setUpdatedScenes(JSON.parse(filteredScenes.scenes1));
+        const parsed = typeof filteredScenes.scenes1 === "string" && filteredScenes.scenes1
+          ? JSON.parse(filteredScenes.scenes1)
+          : (Array.isArray(filteredScenes.scenes1) ? filteredScenes.scenes1 : []);
+        setUpdatedScenes(parsed as SceneElement[]);
+        if (filteredScenes.files1) {
+          setFileUrls(JSON.parse(filteredScenes.files1) as Record<string, string>);
+        }
+        if (filteredScenes.shareId) {
+          setExistingShareId(filteredScenes.shareId);
+        }
       }
     } catch (error) {
       console.error("Error fetching data:", error);
@@ -131,45 +149,7 @@ const SketchingPad: React.FC = () => {
     return obj;
   };
 
-  const shareScenesData = async (allowEdit: boolean = false) => {
-    try {
-      if (!githubId) {
-        toast.error("User ID is not available.");
-        return;
-      }
-      if (!updatedScenes || updatedScenes.length === 0) {
-        toast.error("Scenes data is empty or not initialized.");
-        return;
-      }
-
-      if (!id) {
-        toast.error("Scene ID is not available.");
-        return;
-      }
-
-      const appdataRef = collection(database, "share");
-      const sanitizedScenes = sanitizeData(updatedScenes);
-      const shareDoc = {
-        userId: githubId,
-        scenesData: sanitizedScenes,
-        sceneId: id,
-        editMode: allowEdit,
-        createdAt: new Date(),
-        lastUpdated: new Date()
-      };
-
-      const docRef = await addDoc(appdataRef, shareDoc);
-      const shareableLink = `${window.location.origin}/shared/${docRef.id}`;
-
-      await navigator.clipboard.writeText(shareableLink);
-      toast.success(`Shareable link copied to clipboard! ${allowEdit ? '(Edit enabled)' : '(View only)'}`);
-    } catch (error) {
-      console.error("Error sharing data:", error);
-      toast.error("Failed to share data.");
-    }
-  };
-
-  const sanitizeData = (obj: any): any => {
+  const sanitizeData = (obj: unknown): unknown => {
     if (Array.isArray(obj)) {
       return obj.map((item) =>
         Array.isArray(item) ? JSON.stringify(item) : sanitizeData(item),
@@ -177,36 +157,87 @@ const SketchingPad: React.FC = () => {
     } else if (obj && typeof obj === "object") {
       return Object.fromEntries(
         Object.entries(obj)
-          .filter(([_, value]) => value !== undefined)
+          .filter(([, value]) => value !== undefined)
           .map(([key, value]) => [key, sanitizeData(value)]),
       );
     }
     return obj;
   };
 
-  const updateData = async (elements: any[]): Promise<boolean> => {
+  // Always produces the same shareable URL for this sketch.
+  // Re-sharing updates the existing share doc (editMode + latest content).
+  const shareScenesData = async (allowEdit: boolean = false) => {
+    try {
+      if (!githubId) { toast.error("User ID is not available."); return; }
+      if (!id) { toast.error("Scene ID is not available."); return; }
+
+      const sharePayload = {
+        userId: githubId,
+        scenesData: sanitizeData(updatedScenes),
+        sceneId: id,
+        editMode: allowEdit,
+        files1: JSON.stringify(fileUrls),
+        lastUpdated: new Date(),
+      };
+
+      let resolvedShareId = existingShareId;
+
+      if (resolvedShareId) {
+        // Update existing share doc — same URL, new editMode + latest content
+        const shareRef = doc(database, "share", resolvedShareId);
+        await updateDoc(shareRef, sharePayload);
+      } else {
+        // First time sharing — create the share doc with a fixed ID derived from sceneId
+        resolvedShareId = `${githubId}_${id}`;
+        const shareRef = doc(database, "share", resolvedShareId);
+        await setDoc(shareRef, { ...sharePayload, createdAt: new Date() });
+
+        // Save shareId back to the scene doc so we find it next time
+        const sceneRef = doc(database, "users", `${githubId}/scenes`, id);
+        await updateDoc(sceneRef, { shareId: resolvedShareId });
+        setExistingShareId(resolvedShareId);
+      }
+
+      const shareableLink = `${window.location.origin}/shared/${resolvedShareId}`;
+      await navigator.clipboard.writeText(shareableLink);
+      toast.success(`Link copied! ${allowEdit ? "Editable" : "View-only"} — same URL as before.`);
+    } catch (error) {
+      console.error("Error sharing data:", error);
+      toast.error("Failed to share data.");
+    }
+  };
+
+  const updateData = async (
+    elements: SceneElement[],
+    updatedFileUrls: Record<string, string>,
+  ): Promise<boolean> => {
     if (!id) {
       toast.error("Please select a document or create a new one.");
       return false;
     }
 
-    // If we're on a shared page, update the shared document
+    const mergedFileUrls = { ...fileUrls, ...updatedFileUrls };
+
     if (isSharedPage && shareDocId) {
       setIsSaving(true);
       try {
-        const updateValue = doc(database, "share", shareDocId);
-        await updateDoc(updateValue, { 
+        const shareRef = doc(database, "share", shareDocId);
+        await updateDoc(shareRef, {
           scenesData: sanitizeData(elements),
-          lastUpdated: new Date()
+          files1: JSON.stringify(mergedFileUrls),
+          lastUpdated: new Date(),
         });
-        
-        // If owner, also update the original document
+
         if (isOwner) {
-          const originalUpdateValue = doc(database, "users", `${githubId}/scenes`, id);
-          await updateDoc(originalUpdateValue, { scenes1: JSON.stringify(elements) });
+          const originalRef = doc(database, "users", `${githubId}/scenes`, id);
+          await updateDoc(originalRef, {
+            scenes1: JSON.stringify(elements),
+            files1: JSON.stringify(mergedFileUrls),
+          });
         }
-        
+
         setUpdatedScenes(elements);
+        setFileUrls(mergedFileUrls);
         toast.success("Changes saved successfully!");
         return true;
       } catch (error) {
@@ -217,13 +248,16 @@ const SketchingPad: React.FC = () => {
         setIsSaving(false);
       }
     }
-    
-    // Original update logic for owner's own document
+
     setIsSaving(true);
     try {
-      const updateValue = doc(database, "users", `${githubId}/scenes`, id);
-      await updateDoc(updateValue, { scenes1: JSON.stringify(elements) });
+      const updateRef = doc(database, "users", `${githubId}/scenes`, id);
+      await updateDoc(updateRef, {
+        scenes1: JSON.stringify(elements),
+        files1: JSON.stringify(mergedFileUrls),
+      });
       setUpdatedScenes(elements);
+      setFileUrls(mergedFileUrls);
       toast.success("Sketch saved successfully!");
       return true;
     } catch (error) {
@@ -240,6 +274,7 @@ const SketchingPad: React.FC = () => {
       <EhsaanDrawScreen
         updateData={updateData}
         scenes={updatedScenes}
+        fileUrls={fileUrls}
         shareScenesData={shareScenesData}
         isSaving={isSaving}
         readOnly={isSharedPage && !canEdit}

@@ -6,12 +6,11 @@ import EhsaanDrawScreen from "../Navbar";
 import { database } from "../../../firebaseConfig";
 import { useGithub } from "../../githubContext";
 
-interface SceneData {
-  id: string;
-}
+type SceneElement = Record<string, unknown>;
 
 const SharedPage: React.FC = () => {
-  const [sharedScenes, setSharedScenes] = useState<SceneData[]>([]);
+  const [sharedScenes, setSharedScenes] = useState<SceneElement[]>([]);
+  const [fileUrls, setFileUrls] = useState<Record<string, string>>({});
   const [canEdit, setCanEdit] = useState<boolean>(false);
   const [isOwner, setIsOwner] = useState<boolean>(false);
   const [isSaving, setIsSaving] = useState<boolean>(false);
@@ -21,7 +20,7 @@ const SharedPage: React.FC = () => {
   const { githubId } = useGithub();
 
   useEffect(() => {
-    const parseData = (obj: any): any => {
+    const parseData = (obj: unknown): unknown => {
       if (Array.isArray(obj)) {
         return obj.map((item) =>
           typeof item === "string" && item.startsWith("[")
@@ -52,23 +51,23 @@ const SharedPage: React.FC = () => {
         const sharedDocSnap = await getDoc(sharedDocRef);
         if (sharedDocSnap.exists()) {
           const shareData = sharedDocSnap.data();
-          
-          // Store original document info
-          setOriginalSceneId(shareData.sceneId);
-          setOwnerUserId(shareData.userId);
-          
-          // Check if current user is the owner
+
+          setOriginalSceneId(shareData.sceneId as string);
+          setOwnerUserId(shareData.userId as string);
+
           if (shareData.userId === githubId) {
             setIsOwner(true);
             setCanEdit(true);
           } else {
             setIsOwner(false);
-            setCanEdit(shareData.editMode || false);
+            setCanEdit((shareData.editMode as boolean) || false);
           }
 
-          // Parse the scenes data
-          const parsedScenesData = parseData(shareData.scenesData);
-          setSharedScenes(parsedScenesData);
+          setSharedScenes(parseData(shareData.scenesData) as SceneElement[]);
+
+          if (shareData.files1) {
+            setFileUrls(JSON.parse(shareData.files1 as string) as Record<string, string>);
+          }
         } else {
           toast.error("Shared document not found.");
         }
@@ -79,10 +78,9 @@ const SharedPage: React.FC = () => {
     };
 
     fetchSharedData();
-  }, [shareId, githubId, database]);
+  }, [shareId, githubId]);
 
-  // Data sanitization function
-  const sanitizeData = (obj: any): any => {
+  const sanitizeData = (obj: unknown): unknown => {
     if (Array.isArray(obj)) {
       return obj.map((item) =>
         Array.isArray(item) ? JSON.stringify(item) : sanitizeData(item),
@@ -90,37 +88,46 @@ const SharedPage: React.FC = () => {
     } else if (obj && typeof obj === "object") {
       return Object.fromEntries(
         Object.entries(obj)
-          .filter(([_, value]) => value !== undefined)
+          .filter(([, value]) => value !== undefined)
           .map(([key, value]) => [key, sanitizeData(value)]),
       );
     }
     return obj;
   };
 
-  // Update function for shared documents
-  const updateData = async (elements: any[]): Promise<boolean> => {
+  const updateData = async (
+    elements: SceneElement[],
+    updatedFileUrls: Record<string, string>,
+  ): Promise<boolean> => {
     if (!shareId) {
       toast.error("No share ID available.");
       return false;
     }
 
+    const mergedFileUrls = { ...fileUrls, ...updatedFileUrls };
+
     setIsSaving(true);
     try {
-      // 1. Always update the shared document
       const sharedDocRef = doc(database, "share", shareId);
-      await updateDoc(sharedDocRef, { 
+      await updateDoc(sharedDocRef, {
         scenesData: sanitizeData(elements),
+        files1: JSON.stringify(mergedFileUrls),
         lastUpdated: new Date(),
-        updatedBy: githubId
+        updatedBy: githubId,
       });
 
-      // 2. If user has edit rights, update the original document too
       if (canEdit && originalSceneId && ownerUserId) {
         try {
-          const originalDocRef = doc(database, "users", `${ownerUserId}/scenes`, originalSceneId);
-          await updateDoc(originalDocRef, { 
+          const originalDocRef = doc(
+            database,
+            "users",
+            `${ownerUserId}/scenes`,
+            originalSceneId,
+          );
+          await updateDoc(originalDocRef, {
             scenes1: JSON.stringify(elements),
-            lastUpdated: new Date()
+            files1: JSON.stringify(mergedFileUrls),
+            lastUpdated: new Date(),
           });
           toast.success("Changes saved to original document!");
         } catch (error) {
@@ -132,6 +139,7 @@ const SharedPage: React.FC = () => {
       }
 
       setSharedScenes(elements);
+      setFileUrls(mergedFileUrls);
       return true;
     } catch (error) {
       console.error("Error saving document:", error);
@@ -144,8 +152,9 @@ const SharedPage: React.FC = () => {
 
   return (
     <div>
-      <EhsaanDrawScreen 
-        scenes={sharedScenes} 
+      <EhsaanDrawScreen
+        scenes={sharedScenes}
+        fileUrls={fileUrls}
         readOnly={!canEdit}
         canEdit={canEdit}
         isOwner={isOwner}
